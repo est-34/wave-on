@@ -1,9 +1,11 @@
+import pytest
+
 USER = "demo-user"
 
 
 def observe(client, activity="presentation", active_app="PowerPoint", direction="right"):
     response = client.post(
-        "/api/v1/observe",
+        "/api/v1/observations",
         json={
             "user_id": USER,
             "context": {
@@ -20,13 +22,13 @@ def observe(client, activity="presentation", active_app="PowerPoint", direction=
             "attempt_inference": True,
         },
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
     return response.json()
 
 
 def teach(client, observation_id, intent, target):
     response = client.post(
-        "/api/v1/teach",
+        "/api/v1/teachings",
         json={
             "user_id": USER,
             "observation_id": observation_id,
@@ -35,13 +37,13 @@ def teach(client, observation_id, intent, target):
             "parameters": {},
         },
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
     return response.json()
 
 
-def respond(client, suggestion_id, decision, modified_intent=None, expect=200):
+def respond(client, suggestion_id, decision, modified_intent=None, expect=201):
     response = client.post(
-        f"/api/v1/suggestions/{suggestion_id}/respond",
+        f"/api/v1/suggestions/{suggestion_id}/responses",
         json={"decision": decision, "modified_intent": modified_intent},
     )
     assert response.status_code == expect, response.text
@@ -96,8 +98,30 @@ def test_health_and_privacy(client):
 
 def test_static_assets_are_revalidated(client):
     # Without this the browser guesses a freshness window and can serve a stale
-    # app.js on the demo machine.
-    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
+    # index.html on the demo machine.
+    from html.parser import HTMLParser
+
+    class AssetParser(HTMLParser):
+        urls = []
+
+        def handle_starttag(self, tag, attrs):
+            for key, value in attrs:
+                if key in {"src", "href"} and value.startswith(("/_next/static/", "/assets/")):
+                    self.urls.append(value)
+
+    index = client.get("/")
+    assert index.status_code == 200
+    parser = AssetParser()
+    parser.feed(index.text)
+    assert "immutable" not in index.headers["cache-control"]
+    assert any(url.endswith(".js") for url in parser.urls)
+    assert any(url.endswith(".css") for url in parser.urls)
+    assert client.get("/src/workspace.ts").status_code == 404
+    for url in set(parser.urls):
+        response = client.get(url)
+        assert response.status_code == 200, url
+        if url.startswith("/_next/static/"):
+            assert "immutable" in response.headers["cache-control"], url
 
 
 def test_learning_loop_suggest_accept_execute(client):
@@ -363,14 +387,9 @@ def test_macos_active_window_merges_the_window_title(monkeypatch):
     assert action_executor.active_window() == "Google Chrome"
 
 
-def test_failed_execution_is_visible_as_failed_in_the_dashboard(client, monkeypatch):
-    """FR-15: the dashboard separates a failed execution from a successful one."""
-    from silent_orchestra.services import intent_reasoner
-
+@pytest.mark.parametrize("server", [{"SO_ENABLE_OS_ACTIONS": "true"}], indirect=True)
+def test_failed_execution_is_visible_as_failed_in_the_dashboard(client, server):
     train_and_accept(client, "presentation", "PowerPoint", "NEXT_SLIDE", "powerpoint")
-    monkeypatch.setattr(
-        intent_reasoner, "execute_action", lambda *_: ("OS", "FAILED", "대상 앱이 활성 상태가 아닙니다.")
-    )
     result = observe(client)
     assert result["inference"]["execution"]["status"] == "FAILED"
 
@@ -399,25 +418,17 @@ def test_reset_clears_learned_data_and_relearning_works(client):
     assert observe(client)["inference"]["matched"] is True
 
 
-def test_reset_failure_rolls_back_with_no_partial_deletion(client, monkeypatch):
-    """FR-16 AC-FR-16-02: a failure mid-reset leaves the prior state fully intact."""
-    import pytest
-    from sqlalchemy.orm import Session
-
+def test_reset_failure_rolls_back_with_no_partial_deletion(client, db_engine):
     train_and_accept(client, "presentation", "PowerPoint", "NEXT_SLIDE", "powerpoint")
     before = client.get("/api/v1/dashboard?user_id=demo-user").json()
     assert before["counts"]["learned_memories"] == 1
     assert before["counts"]["observations"] > 0
 
-    # Fail after the demo user (and its cascaded rows) have been deleted and
-    # flushed, but before the replacement user is persisted.
-    def failing_add(self, *args, **kwargs):
-        raise RuntimeError("simulated failure after cascade delete")
-
-    monkeypatch.setattr(Session, "add", failing_add)
-    with pytest.raises(RuntimeError):
-        client.post("/api/v1/demo/reset")
-    monkeypatch.undo()
+    with db_engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TRIGGER fail_reset BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT,'reset'); END")
+    assert client.post("/api/v1/demo/reset").status_code == 500
+    with db_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TRIGGER fail_reset")
 
     after = client.get("/api/v1/dashboard?user_id=demo-user").json()
     assert "counts" in after, "demo user was partially deleted despite the failure"
@@ -434,12 +445,9 @@ def test_reset_failure_rolls_back_with_no_partial_deletion(client, monkeypatch):
     }
 
 
-def test_reset_is_refused_outside_demo_mode(client, monkeypatch):
-    """FR-16: reset is a demo-only affordance."""
-    from silent_orchestra.config import settings
-
+@pytest.mark.parametrize("server", [{"SO_DEMO_MODE": "false"}], indirect=True)
+def test_reset_is_refused_outside_demo_mode(client, server):
     train_and_accept(client, "presentation", "PowerPoint", "NEXT_SLIDE", "powerpoint")
-    monkeypatch.setattr(settings, "demo_mode", False)
 
     assert client.post("/api/v1/demo/reset").status_code == 403
     assert dashboard(client)["counts"]["learned_memories"] == 1
@@ -447,9 +455,16 @@ def test_reset_is_refused_outside_demo_mode(client, monkeypatch):
 
 def test_reset_counts_all_demo_rows_preserves_other_user_and_relearns(client, db_session):
     from sqlalchemy import func, select
+
     from silent_orchestra.models import (
-        User, Context, GestureObservation, Action, GesturePattern,
-        AgentSuggestion, Execution, Feedback,
+        Action,
+        AgentSuggestion,
+        Context,
+        Execution,
+        Feedback,
+        GestureObservation,
+        GesturePattern,
+        User,
     )
     models = (Context, GestureObservation, Action, GesturePattern, AgentSuggestion, Execution, Feedback)
     train_and_accept(client, "presentation", "PowerPoint", "NEXT_SLIDE", "powerpoint")
@@ -477,24 +492,31 @@ def test_reset_counts_all_demo_rows_preserves_other_user_and_relearns(client, db
         assert (learned["suggestion"] is not None) == (attempt == 3)
 
 
-def test_reset_commit_failure_restores_every_table(client, db_session, monkeypatch):
-    import pytest
+def test_reset_commit_failure_restores_every_table(client, db_session, db_engine):
     from sqlalchemy import select
-    from sqlalchemy.orm import Session
-    from silent_orchestra.models import User, Context, GestureObservation, Action, GesturePattern, AgentSuggestion, Execution, Feedback
+
+    from silent_orchestra.models import (
+        Action,
+        AgentSuggestion,
+        Context,
+        Execution,
+        Feedback,
+        GestureObservation,
+        GesturePattern,
+        User,
+    )
     models = (User, Context, GestureObservation, Action, GesturePattern, AgentSuggestion, Execution, Feedback)
     train_and_accept(client, "presentation", "PowerPoint", "NEXT_SLIDE", "powerpoint")
     feedback(client, observe(client)["inference"]["execution"]["id"], "CORRECT")
     def snapshot():
         return {model.__tablename__: set(db_session.scalars(select(model.id)).all()) for model in models}
     before = snapshot()
-    def fail_commit(self):
-        self.flush()
-        raise RuntimeError("commit failed after recreation")
-    with monkeypatch.context() as patch:
-        patch.setattr(Session, "commit", fail_commit)
-        with pytest.raises(RuntimeError):
-            client.post("/api/v1/demo/reset")
+    with db_engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE deferred_check (id TEXT REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED)")
+        conn.exec_driver_sql("CREATE TRIGGER fail_commit AFTER INSERT ON users BEGIN INSERT INTO deferred_check VALUES ('missing'); END")
+    assert client.post("/api/v1/demo/reset").status_code == 500
+    with db_engine.begin() as conn:
+        conn.exec_driver_sql("DROP TRIGGER fail_commit")
     assert snapshot() == before
     assert client.post("/api/v1/demo/reset").status_code == 200
 
@@ -561,3 +583,18 @@ def test_privacy_db_rejects_raw_frame_insert_and_update(client, db_engine):
             with db_engine.begin() as connection:
                 connection.exec_driver_sql(sql, parameters)
     assert dashboard(client)["counts"]["observations"] == 1
+
+
+def test_agent_rejects_unknown_user_through_identity_lookup(client):
+    for path in ("suggestions", "memories", "dashboard"):
+        response = client.get(f"/api/v1/{path}", params={"user_id": "missing-user"})
+        assert response.status_code == 404
+        assert response.json() == {"detail": "User not found"}
+
+    response = client.post("/api/v1/observe", json={
+        "user_id": "missing-user",
+        "context": {"activity": "presentation"},
+        "gesture": {"motion_type": "swipe", "direction": "right"},
+    })
+    assert response.status_code == 404
+    assert dashboard(client)["counts"]["observations"] == 0

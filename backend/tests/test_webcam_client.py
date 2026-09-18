@@ -1,19 +1,18 @@
-from scripts.webcam_gesture_client import action_for_key
-
-
-def test_space_only_teaches_playback_in_music_context():
-    assert action_for_key(ord(" "), "music") == ("TOGGLE_PLAYBACK", "media_player")
-    assert action_for_key(ord(" "), "presentation") is None
-
-
 import math
 import sys
 from types import SimpleNamespace
 
 import pytest
 import requests
+
 from scripts import webcam_gesture_client as webcam
+from scripts.webcam_gesture_client import action_for_key
 from silent_orchestra.services.input_observer import ObservedAction
+
+
+def test_space_only_teaches_playback_in_music_context():
+    assert action_for_key(ord(" "), "music") == ("TOGGLE_PLAYBACK", "media_player")
+    assert action_for_key(ord(" "), "presentation") is None
 
 
 @pytest.fixture

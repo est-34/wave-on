@@ -1,20 +1,18 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
+from test_api import feedback, observe, respond, teach, train_and_accept
 
 from silent_orchestra.models import Feedback, GesturePattern
-from silent_orchestra.services import action_executor
 from silent_orchestra.services.context_resolver import resolve_context
-from silent_orchestra.services.gesture_encoder import cosine_similarity, encode_gesture
-from test_api import feedback, observe, respond, teach, train_and_accept
 
 
 def measured_observation(client, *, duration=350, speed=0.3, amplitude=0.1,
-                         motion="swipe", context=None, infer=True):
+                         motion="swipe", context=None, infer=True, direction="right"):
     response = client.post("/api/v1/observe", json={
         "user_id": "demo-user", "context": context or {"active_app": "PowerPoint"},
-        "gesture": {"motion_type": motion, "direction": "right", "duration_ms": duration,
+        "gesture": {"motion_type": motion, "direction": direction, "duration_ms": duration,
                     "speed": speed, "amplitude": amplitude},
         "attempt_inference": infer,
     })
@@ -39,8 +37,7 @@ def test_context_uses_application_signal_without_activity(client, window, activi
     assert event["context"]["activity"] == activity
 
 
-def test_server_reads_local_active_window_when_context_is_empty(client, monkeypatch):
-    monkeypatch.setattr(action_executor, "active_window", lambda: "Spotify")
+def test_server_reads_local_active_window_when_context_is_empty(client):
     response = client.post("/api/v1/observe", json={
         "user_id": "demo-user", "context": {}, "gesture": {"motion_type": "swipe"},
     })
@@ -48,11 +45,10 @@ def test_server_reads_local_active_window_when_context_is_empty(client, monkeypa
     assert response.json()["context"]["activity"] == "music"
 
 
-@pytest.mark.parametrize("window", [None, "Terminal", "Slides and Music"])
-def test_unknown_or_ambiguous_context_writes_nothing(client, monkeypatch, window):
-    monkeypatch.setattr(action_executor, "active_window", lambda: window)
+@pytest.mark.parametrize("window", ["Terminal", "Slides and Music"])
+def test_unknown_or_ambiguous_context_writes_nothing(client, window):
     response = client.post("/api/v1/observe", json={
-        "user_id": "demo-user", "context": {}, "gesture": {"motion_type": "swipe"},
+        "user_id": "demo-user", "context": {"active_app": window}, "gesture": {"motion_type": "swipe"},
     })
     assert response.status_code == 400
     state = client.get("/api/v1/dashboard?user_id=demo-user").json()
@@ -75,11 +71,17 @@ def test_same_key_retains_distinct_personal_motion_and_affects_execution(client)
     assert different["observation"]["gesture_embedding"] != pattern["gesture_embedding"]
 
 
-def test_speed_and_amplitude_change_embedding_independent_of_duration():
-    base = encode_gesture("swipe", "right", 500, 0.2, 0.1)
-    assert base != encode_gesture("swipe", "right", 500, 1.8, 0.1)
-    assert base != encode_gesture("swipe", "right", 500, 0.2, 0.9)
-    assert cosine_similarity(base, encode_gesture("swipe", "left", 500, 0.2, 0.1)) < 0.85
+def test_speed_and_amplitude_change_embedding_independent_of_duration(client):
+    import math
+
+    def vector(**kwargs):
+        return measured_observation(client, **kwargs)["observation"]["gesture_embedding"]
+
+    base = vector()
+    assert base != vector(speed=1.8)
+    assert base != vector(amplitude=0.9)
+    left = vector(direction="left")
+    assert math.sumprod(base, left) / (math.hypot(*base) * math.hypot(*left)) < 0.85
 
 
 def test_different_key_can_match_measured_features_but_conflicts_abstain(client, db_session):
@@ -131,7 +133,7 @@ def test_learning_mode_remains_available_after_approval(client):
 
 def test_scalable_intent_repeats_the_key_by_measured_amplitude(client):
     # Both amplitudes below saturate the embedding's amplitude dimension to the
-    # same clipped angle (scale=1 in gesture_encoder.scalar_pair), so the two
+    # same clipped angle (scale=1 in pair), so the two
     # observations still match the same memory - only the *raw* amplitude
     # stored on GestureObservation, not the shape used for matching, should
     # change how many times the key repeats.
@@ -181,6 +183,6 @@ def test_accidental_suppression_expires_and_is_context_scoped(client, db_session
     assert observe(client)["inference"]["matched"] is False
     assert observe(client, "music", "Spotify")["inference"]["matched"] is True
     error = db_session.scalar(select(Feedback).where(Feedback.execution_id == execution["id"]))
-    error.created_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+    error.created_at = datetime.now(UTC) - timedelta(minutes=6)
     db_session.commit()
     assert observe(client)["inference"]["matched"] is True

@@ -1,0 +1,33 @@
+{
+  "name": "wave-on",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "build": "next build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.cjs",
+    "dev": "next dev -H 127.0.0.1 -p 8000",
+    "start": "next start -H 127.0.0.1 -p 8000"
+  },
+  "dependencies": {
+    "@orpc/client": "^1.17.4",
+    "@orpc/contract": "^1.17.4",
+    "@orpc/openapi": "^1.17.4",
+    "@orpc/openapi-client": "^1.17.4",
+    "@orpc/server": "^1.17.4",
+    "ajv": "^8.21.0",
+    "next": "^16.5.3",
+    "postgres": "^4.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}

@@ -43,7 +43,12 @@ def test_confirm_gesture_rejects_pending_suggestion_hands_free(client):
 
 def test_confirm_gesture_itself_is_never_taught_as_a_new_candidate(client):
     train_until_suggested(client, "presentation", "PowerPoint", "NEXT_SLIDE", "powerpoint")
-    confirm(client, True)
+    result = confirm(client, True)
+    response = client.post("/api/v1/teachings", json={
+        "user_id": USER, "observation_id": result["observation"]["id"],
+        "action_type": "NEXT_SLIDE", "target": "powerpoint",
+    })
+    assert response.status_code == 400
     candidates = client.get("/api/v1/dashboard", params={"user_id": USER}).json()["candidates"]
     assert all(item["gesture_key"] != "open_palm:none" for item in candidates)
 

@@ -42,3 +42,25 @@ def test_sqlite_guards_upgrade_legacy_tables_without_rebuilding_them():
             )
 
     engine.dispose()
+
+
+def test_exported_schema_matches_models(db_engine):
+    from scripts.export_schema import SCHEMA, render_postgres, render_schema
+
+    assert SCHEMA.with_name("postgres.sql").read_text() == render_postgres()
+    assert SCHEMA.read_text(encoding="utf-8") == render_schema()
+    with db_engine.begin() as connection, pytest.raises(IntegrityError, match="trim"):
+        connection.exec_driver_sql("INSERT INTO users(id, name) VALUES ('test', '  ')")
+
+
+def test_json_checks_are_sqlite_only(db_engine):
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+
+    from silent_orchestra.database import Base
+
+    for table in Base.metadata.tables.values():
+        ddl = CreateTable(table)
+        assert "json_valid" not in str(ddl.compile(dialect=postgresql.dialect()))
+        if table.name in {"actions", "executions", "gesture_observations", "gesture_patterns"}:
+            assert "json_valid" in str(ddl.compile(db_engine))

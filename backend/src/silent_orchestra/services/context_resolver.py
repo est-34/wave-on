@@ -1,6 +1,7 @@
 """Resolve the two supported activities from local application signals."""
 
 from . import action_executor
+from .action_catalog import TARGET_WINDOWS
 
 TARGET_ACTIVITIES = {"powerpoint": "presentation", "media_player": "music"}
 
@@ -13,12 +14,16 @@ def resolve_context(activity: str | None, active_app: str | None) -> tuple[str, 
             raise ValueError("Unsupported activity")
         return activity, (window or "manual")[:100]
     if not window:
-        raise ValueError("Active application is unavailable; select a supported app or explicit simulation context")
+        raise ValueError(
+            "Active application is unavailable; select a supported app or explicit simulation context"
+        )
     matches = {
         TARGET_ACTIVITIES[target]
-        for target, names in action_executor.TARGET_WINDOWS.items()
+        for target, names in TARGET_WINDOWS.items()
         if any(name in window.casefold() for name in names)
     }
     if len(matches) != 1:
-        raise ValueError("Active application is unsupported or ambiguous; no activity was inferred")
+        raise ValueError(
+            "Active application is unsupported or ambiguous; no activity was inferred"
+        )
     return matches.pop(), window[:100]

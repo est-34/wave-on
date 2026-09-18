@@ -1,10 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select, update
+from test_api import USER, feedback, observe, respond, teach
 
 from silent_orchestra.models import Action, AgentSuggestion, GesturePattern
-from test_api import USER, feedback, observe, respond, teach
 
 
 def record(client, intent="NEXT_SLIDE", target="powerpoint", embedding=None):
@@ -69,7 +69,7 @@ def test_recency_weighted_evidence_can_flip_the_winner_without_a_raw_count_tie(c
     db_session.execute(
         update(Action)
         .where(Action.action_type == "NEXT_SLIDE")
-        .values(executed_at=datetime.now(timezone.utc) - timedelta(days=20))
+        .values(executed_at=datetime.now(UTC) - timedelta(days=20))
     )
     db_session.commit()
 
@@ -81,7 +81,7 @@ def test_recency_weighted_evidence_can_flip_the_winner_without_a_raw_count_tie(c
 def test_expired_evidence_no_longer_overrules_new_habit(client, db_session):
     learned = train(client)
     old_id = respond(client, learned["suggestion"]["id"], "ACCEPTED")["pattern"]["id"]
-    db_session.execute(update(Action).values(executed_at=datetime.now(timezone.utc) - timedelta(days=31)))
+    db_session.execute(update(Action).values(executed_at=datetime.now(UTC) - timedelta(days=31)))
     db_session.commit()
 
     result = record(client, intent="PREVIOUS_SLIDE")
@@ -96,7 +96,7 @@ def test_expired_evidence_no_longer_overrules_new_habit(client, db_session):
 def test_expired_support_withdraws_pending_suggestion_below_threshold(client, db_session):
     learned = train(client)
     suggestion_id = learned["suggestion"]["id"]
-    db_session.execute(update(Action).values(executed_at=datetime.now(timezone.utc) - timedelta(days=31)))
+    db_session.execute(update(Action).values(executed_at=datetime.now(UTC) - timedelta(days=31)))
     db_session.commit()
 
     result = record(client)
@@ -186,7 +186,7 @@ def test_stale_evidence_inside_the_window_still_lowers_confidence(client, db_ses
     fresh = train(client)
     assert fresh["pattern"]["confidence"] == pytest.approx(0.87)
 
-    db_session.execute(update(Action).values(executed_at=datetime.now(timezone.utc) - timedelta(days=20)))
+    db_session.execute(update(Action).values(executed_at=datetime.now(UTC) - timedelta(days=20)))
     db_session.commit()
 
     # A 4th, freshly-timestamped action joins 3 actions aged 20 days (inside

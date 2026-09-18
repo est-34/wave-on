@@ -1,47 +1,84 @@
+import os
+import socket
+import subprocess
 import sys
+import time
 from pathlib import Path
 
+import httpx
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session
 
-ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+from silent_orchestra.database import build_engine
 
-from silent_orchestra.database import Base, build_engine, get_db  # noqa: E402
-from silent_orchestra.main import app  # noqa: E402
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="session")
+def server(tmp_path_factory, request):
+    directory = tmp_path_factory.mktemp("next")
+    database = directory / "test.db"
+    # Keep tests off real devices, including when OS mode is under test.
+    adapter = directory / "silent_orchestra/services"
+    adapter.mkdir(parents=True)
+    (directory / "silent_orchestra/__init__.py").touch()
+    (adapter / "action_executor.py").write_text(
+        'import json,sys\nprint(json.dumps(["OS","FAILED","대상 앱이 활성 상태가 아닙니다."] '
+        'if json.load(sys.stdin) else "Spotify"))\n',
+        encoding="utf8",
+    )
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = dict(
+        os.environ,
+        SO_DATABASE_URL=f"sqlite:///{database}",
+        SO_DEMO_MODE="true",
+        SO_ENABLE_OS_ACTIONS="false",
+        SO_ALLOWED_ORIGINS="https://ui.example",
+        SO_PYTHON=sys.executable,
+        PYTHONPATH=str(directory),
+    )
+    env.update(getattr(request, "param", {}))
+    process = subprocess.Popen(
+        ["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", str(port)],
+        cwd=ROOT / "frontend",
+        env=env,
+    )
+    try:
+        with httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+            for _ in range(150):
+                if process.poll() is not None:
+                    pytest.fail("Next.js failed to start")
+                try:
+                    client.get("/health").raise_for_status()
+                    break
+                except httpx.ConnectError:
+                    time.sleep(0.1)
+            client.post("/api/v1/demo/bootstrap").raise_for_status()
+            yield client, env["SO_DATABASE_URL"]
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
 
 
 @pytest.fixture()
-def db_engine():
-    engine = build_engine("sqlite://")
-    Base.metadata.create_all(engine)
+def db_engine(server):
+    engine = build_engine(server[1])
+    with engine.begin() as connection:
+        connection.exec_driver_sql("DELETE FROM users")
     yield engine
     engine.dispose()
 
 
 @pytest.fixture()
-def testing_session(db_engine):
-    return sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)
-
-
-@pytest.fixture()
-def db_session(testing_session):
-    with testing_session() as db:
+def db_session(db_engine):
+    with Session(db_engine, autoflush=False, expire_on_commit=False) as db:
         yield db
 
 
 @pytest.fixture()
-def client(testing_session):
-    def override_get_db():
-        with testing_session() as db:
-            yield db
-
-    app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as test_client:
-        # The lifespan seeds the real database, not this per-test one.
-        assert test_client.post("/api/v1/demo/bootstrap").status_code == 200
-        yield test_client
-    app.dependency_overrides.clear()
+def client(server, db_engine):
+    client = server[0]
+    client.post("/api/v1/demo/bootstrap").raise_for_status()
+    return client
