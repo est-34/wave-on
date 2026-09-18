@@ -31,8 +31,8 @@ from ..schemas import (
     TeachResponse,
 )
 from ..services.confirmation import apply_confirmation, is_confirm_gesture
-from ..services.feedback_service import record_feedback
 from ..services.context_resolver import resolve_context
+from ..services.feedback_service import record_feedback
 from ..services.gesture_encoder import encode_gesture, gesture_key
 from ..services.intent_reasoner import infer_intent
 from ..services.pattern_learning import record_user_action, respond_to_suggestion
@@ -47,13 +47,15 @@ def _get_or_404(db: Session, model: type, key: str, label: str):
     return instance
 
 
-@router.post("/observe", response_model=ObserveResponse)
-def observe(payload: ObserveRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/observe", response_model=ObserveResponse, deprecated=True)
+@router.post("/observations", response_model=ObserveResponse, status_code=201)
+def observe(payload: ObserveRequest, db: Session = Depends(get_db)):
     _get_or_404(db, User, payload.user_id, "User")
     try:
         activity, active_app = resolve_context(payload.context.activity, payload.context.active_app)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     context = Context(
         id=str(uuid4()),
         user_id=payload.user_id,
@@ -85,8 +87,6 @@ def observe(payload: ObserveRequest, db: Session = Depends(get_db)) -> dict:
     db.add_all([context, observation])
     db.commit()
 
-    # A reserved confirm gesture never becomes a learnable candidate itself -
-    # it only answers whatever suggestion or unrated execution is waiting.
     if is_confirm_gesture(observation.gesture_key):
         matched, reason, intent = apply_confirmation(
             db, payload.user_id, activity, observation.gesture_key
@@ -99,8 +99,9 @@ def observe(payload: ObserveRequest, db: Session = Depends(get_db)) -> dict:
     return {"context": context, "observation": observation, "inference": inference}
 
 
-@router.post("/teach", response_model=TeachResponse)
-def teach(payload: TeachRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/teach", response_model=TeachResponse, deprecated=True)
+@router.post("/teachings", response_model=TeachResponse, status_code=201)
+def teach(payload: TeachRequest, db: Session = Depends(get_db)):
     _get_or_404(db, User, payload.user_id, "User")
     try:
         action, pattern, suggestion = record_user_action(db, payload)
@@ -120,7 +121,7 @@ def list_suggestions(
     user_id: str,
     status: str | None = None,
     db: Session = Depends(get_db),
-) -> list[AgentSuggestion]:
+):
     _get_or_404(db, User, user_id, "User")
     stmt = select(AgentSuggestion).where(AgentSuggestion.user_id == user_id)
     if status:
@@ -128,12 +129,13 @@ def list_suggestions(
     return list(db.scalars(stmt.order_by(desc(AgentSuggestion.created_at))).all())
 
 
-@router.post("/suggestions/{suggestion_id}/respond", response_model=SuggestionResponse)
+@router.post("/suggestions/{suggestion_id}/respond", response_model=SuggestionResponse, deprecated=True)
+@router.post("/suggestions/{suggestion_id}/responses", response_model=SuggestionResponse, status_code=201)
 def respond_suggestion(
     suggestion_id: str,
     payload: SuggestionResponseRequest,
     db: Session = Depends(get_db),
-) -> dict:
+):
     suggestion = _get_or_404(db, AgentSuggestion, suggestion_id, "Suggestion")
     try:
         updated, pattern = respond_to_suggestion(
@@ -150,7 +152,7 @@ def list_memories(
     gesture_key: str | None = None,
     context_scope: str | None = None,
     db: Session = Depends(get_db),
-) -> list[GesturePattern]:
+):
     _get_or_404(db, User, user_id, "User")
     stmt = select(GesturePattern).where(
         GesturePattern.user_id == user_id,
@@ -169,7 +171,7 @@ def submit_feedback(
     execution_id: str,
     payload: FeedbackCreate,
     db: Session = Depends(get_db),
-) -> dict:
+):
     execution = _get_or_404(db, Execution, execution_id, "Execution")
     try:
         feedback, pattern = record_feedback(
@@ -181,7 +183,7 @@ def submit_feedback(
 
 
 @router.get("/dashboard", response_model=DashboardResponse)
-def dashboard(user_id: str, db: Session = Depends(get_db)) -> dict:
+def dashboard(user_id: str, db: Session = Depends(get_db)):
     _get_or_404(db, User, user_id, "User")
 
     def recent(model, order_column, *conditions, limit: int | None = None) -> list:
@@ -197,12 +199,8 @@ def dashboard(user_id: str, db: Session = Depends(get_db)) -> dict:
         return db.scalar(select(func.count(model.id)).where(model.user_id == user_id)) or 0
 
     memories = recent(GesturePattern, GesturePattern.updated_at, GesturePattern.status == "ACTIVE")
-    candidates = recent(
-        GesturePattern, GesturePattern.updated_at, GesturePattern.status == "CANDIDATE"
-    )
-    suggestions = recent(
-        AgentSuggestion, AgentSuggestion.created_at, AgentSuggestion.status == "PENDING"
-    )
+    candidates = recent(GesturePattern, GesturePattern.updated_at, GesturePattern.status == "CANDIDATE")
+    suggestions = recent(AgentSuggestion, AgentSuggestion.created_at, AgentSuggestion.status == "PENDING")
     observations = recent(GestureObservation, GestureObservation.detected_at, limit=8)
     actions = recent(Action, Action.executed_at, limit=8)
     executions = recent(Execution, Execution.executed_at, limit=8)
@@ -234,33 +232,36 @@ def dashboard(user_id: str, db: Session = Depends(get_db)) -> dict:
         for execution, pattern, feedback in audit_rows
     ]
 
-    events = [
-        {
-            "time": item.detected_at,
-            "type": "observation",
-            "title": f"{item.motion_type} / {item.direction}",
-            "detail": "원본 프레임은 저장하지 않고 특징 벡터만 기록",
-        }
-        for item in observations
-    ] + [
-        {
-            "time": item.executed_at,
-            "type": "action",
-            "title": item.action_type,
-            "detail": f"사용자 후속 행동 / {item.target}",
-        }
-        for item in actions
-    ] + [
-        {
-            "time": item.executed_at,
-            "type": "execution",
-            "title": item.intent,
-            "detail": item.error_message
-            or f"Agent {item.status} / confidence {item.confidence:.0%}",
-            "status": item.status,
-        }
-        for item in executions
-    ]
+    events = (
+        [
+            {
+                "time": item.detected_at,
+                "type": "observation",
+                "title": f"{item.motion_type} / {item.direction}",
+                "detail": "원본 프레임은 저장하지 않고 특징 벡터만 기록",
+            }
+            for item in observations
+        ]
+        + [
+            {
+                "time": item.executed_at,
+                "type": "action",
+                "title": item.action_type,
+                "detail": f"사용자 후속 행동 / {item.target}",
+            }
+            for item in actions
+        ]
+        + [
+            {
+                "time": item.executed_at,
+                "type": "execution",
+                "title": item.intent,
+                "detail": item.error_message or f"Agent {item.status} / confidence {item.confidence:.0%}",
+                "status": item.status,
+            }
+            for item in executions
+        ]
+    )
     events.sort(key=lambda event: event["time"], reverse=True)
 
     return {

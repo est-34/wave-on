@@ -28,8 +28,11 @@ def gesture_key(motion_type: str, direction: str) -> str:
 
 
 def encode_gesture(
-    motion_type: str, direction: str, duration_ms: int,
-    speed: float | None = None, amplitude: float | None = None,
+    motion_type: str,
+    direction: str,
+    duration_ms: int,
+    speed: float | None = None,
+    amplitude: float | None = None,
 ) -> list[float]:
     motion = canonical(motion_type)
     direction_key = canonical(direction or "none")
@@ -66,7 +69,9 @@ def cosine_similarity(left: list[float], right: list[float]) -> float:
     return max(-1.0, min(1.0, dot / (lnorm * rnorm)))
 
 
-def running_average(previous: list[float], current: list[float], previous_count: int) -> list[float]:
+def running_average(
+    previous: list[float], current: list[float], previous_count: int
+) -> list[float]:
     if len(previous) != len(current) or previous_count <= 0:
         return current
     total = previous_count + 1

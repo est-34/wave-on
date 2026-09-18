@@ -9,11 +9,6 @@ from .action_catalog import action_label
 from .feedback_service import record_feedback
 from .pattern_learning import respond_to_suggestion
 
-# open_palm/circle carry no CONTEXT_INTENTS mapping of their own (SPEC A-6), so
-# reserving them as a universal accept/reject signal costs no existing gesture
-# slot. This lets approval and post-execution feedback happen without a click,
-# without weakening the "no auto-execution before approval" rule (decision-log
-# 2026-09-01) - it only replaces the button, not the approval step itself.
 CONFIRM_GESTURES: dict[str, bool] = {
     "open_palm:none": True,
     "circle:clockwise": False,
@@ -27,13 +22,7 @@ def is_confirm_gesture(gesture_key: str) -> bool:
 def apply_confirmation(
     db: Session, user_id: str, activity: str, gesture_key: str
 ) -> tuple[bool, str, str | None]:
-    """Resolve a confirm gesture against whatever is waiting for a decision.
-
-    Preference order: a PENDING suggestion in this activity first (SPEC M-5),
-    then the most recent un-fed-back execution in it. Returns
-    (matched, reason, accepted_intent) - `matched` mirrors InferenceResult so
-    the UI can reuse its success/idle styling.
-    """
+    """Resolve a confirm gesture against whatever is waiting for a decision."""
     positive = CONFIRM_GESTURES[gesture_key]
 
     pending = db.scalar(
@@ -53,7 +42,9 @@ def apply_confirmation(
         reason = f"확인 몸짓으로 '{action_label(pattern.intent)}' 제안을 {verb}했습니다."
         return positive, reason, pattern.intent if positive else None
 
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=settings.confirm_feedback_window_seconds)
+    cutoff = datetime.now(timezone.utc) - timedelta(
+        seconds=settings.confirm_feedback_window_seconds
+    )
     recent_execution = db.scalar(
         select(Execution)
         .join(GesturePattern, Execution.gesture_pattern_id == GesturePattern.id)

@@ -3,6 +3,7 @@ import platform
 import subprocess
 
 from ..config import settings
+from .action_catalog import TARGET_WINDOWS
 
 
 KEY_MAP = {
@@ -23,14 +24,8 @@ KEY_MAP = {
 # the frontmost window, because real machines name it differently per app and
 # per OS ("Microsoft PowerPoint" on macOS, "... - PowerPoint" on Windows).
 # Add the app you actually present with rather than loosening the check.
-TARGET_WINDOWS = {
-    "powerpoint": ("powerpoint", "keynote", "slides", "impress"),
-    "media_player": ("spotify", "music", "itunes", "vlc"),
-}
 
-_FRONTMOST_APP = (
-    'tell application "System Events" to get name of first process whose frontmost is true'
-)
+_FRONTMOST_APP = 'tell application "System Events" to get name of first process whose frontmost is true'
 # ponytail: the process name alone is "Google Chrome", so title-based entries
 # ("slides", "impress") never match on macOS. The title needs Accessibility
 # permission, so we ask for it separately and keep the name when it is denied.
@@ -42,7 +37,11 @@ _FRONTMOST_TITLE = (
 
 def _osascript(script: str) -> str | None:
     result = subprocess.run(
-        ["osascript", "-e", script], capture_output=True, text=True, timeout=2, check=True
+        ["osascript", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=2,
+        check=True,
     )
     return result.stdout.strip() or None
 
@@ -82,7 +81,9 @@ def check_active_window(target: str) -> str | None:
     return None
 
 
-def execute_action(intent: str, target: str, magnitude: int = 1) -> tuple[str, str, str | None]:
+def execute_action(
+    intent: str, target: str, magnitude: int = 1
+) -> tuple[str, str, str | None]:
     # Bounded so a bad upstream estimate can only repeat a key a few extra
     # times, never flood the target application.
     magnitude = min(max(magnitude, 1), 5)

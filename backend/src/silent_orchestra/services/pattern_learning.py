@@ -1,6 +1,7 @@
-import math
 from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import math
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
@@ -15,17 +16,36 @@ LEARNING_WINDOW = timedelta(days=30)
 MAX_LEARNING_ACTIONS = 20
 
 
-def _utc(value: datetime) -> datetime:
+@dataclass(frozen=True)
+class EvidenceRow:
+    action: Action
+    observation: GestureObservation
+
+
+@dataclass(frozen=True)
+class LearningEvidence:
+    intent: str
+    count: int
+    rows: list[EvidenceRow]
+    has_unique_winner: bool
+    confidence: float
+    target: str
+    latest_observation: GestureObservation
+    embedding: list[float]
+
+
+def utc(value: datetime) -> datetime:
     # SQLite returns naive values even for DateTime(timezone=True).
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return (
+        value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
 
 
-def _recency_weight(executed_at: datetime, now: datetime) -> float:
-    """Exponential decay so a habit built from old evidence stays less certain
-    than the same count built from recent evidence, even inside the 30-day
-    learning window (SPEC C-2 gap: raw counts alone treat both the same)."""
-    age_days = (now - _utc(executed_at)).total_seconds() / 86400
-    return 0.5 ** (max(age_days, 0.0) / settings.recency_half_life_days)
+def _recency_weight(executed_at: datetime, now: datetime, half_life: float) -> float:
+    age_days = (now - utc(executed_at)).total_seconds() / 86400
+    return 0.5 ** (max(age_days, 0.0) / half_life)
 
 
 def _confidence(winner_count: int, total_count: int, recency_factor: float) -> float:
@@ -34,23 +54,53 @@ def _confidence(winner_count: int, total_count: int, recency_factor: float) -> f
     return round(min(0.99, score * recency_factor), 3)
 
 
-def _ranked_by_recency(rows, now: datetime) -> list[tuple[str, float]]:
-    """Vote per intent weighted by how recent each supporting action is, most
-    weight first (SPEC C-2 residual): a raw count alone lets an intent that was
-    dominant early in the 30-day window keep outranking a newer, smaller but
-    more recent run of a different intent for as long as the window holds
-    both. ``_recency_weight`` already discounts old evidence in confidence;
-    this reuses the same weight to decide *who* is currently the habit."""
+def _ranked_by_recency(rows, now: datetime, half_life: float) -> list[tuple[str, float]]:
     scores: dict[str, float] = {}
     for row in rows:
-        scores[row.Action.action_type] = (
-            scores.get(row.Action.action_type, 0.0) + _recency_weight(row.Action.executed_at, now)
+        scores[row.action.action_type] = scores.get(row.action.action_type, 0.0) + _recency_weight(
+            row.action.executed_at, now, half_life
         )
     return sorted(scores.items(), key=lambda item: item[1], reverse=True)
 
 
+def summarize_evidence(
+    rows: list[EvidenceRow], now: datetime, half_life: float
+) -> LearningEvidence:
+    raw_counts = Counter(row.action.action_type for row in rows)
+    ranked = _ranked_by_recency(rows, now, half_life)
+    intent, score = ranked[0]
+    winning_rows = [row for row in rows if row.action.action_type == intent]
+    count = raw_counts[intent]
+    has_unique_winner = len(ranked) == 1 or not math.isclose(
+        score, ranked[1][1], rel_tol=1e-6, abs_tol=1e-6
+    )
+    recency_factor = sum(
+        _recency_weight(row.action.executed_at, now, half_life) for row in winning_rows
+    ) / len(winning_rows)
+    latest_observation = winning_rows[0].observation
+    embedding_size = len(latest_observation.gesture_embedding)
+    embeddings = [
+        row.observation.gesture_embedding
+        for row in winning_rows
+        if len(row.observation.gesture_embedding) == embedding_size
+    ]
+    return LearningEvidence(
+        intent=intent,
+        count=count,
+        rows=winning_rows,
+        has_unique_winner=has_unique_winner,
+        confidence=_confidence(count, len(rows), recency_factor),
+        # Counter insertion order keeps the most recent target on ties (rows are newest first).
+        target=Counter(row.action.target for row in winning_rows).most_common(1)[0][0],
+        latest_observation=latest_observation,
+        embedding=[
+            round(sum(values) / len(embeddings), 6)
+            for values in zip(*embeddings, strict=True)
+        ],
+    )
+
+
 def check_intent_change(db: Session, pattern: GesturePattern, intent: str, field: str) -> None:
-    """Reject an intent the context forbids or that another memory already owns."""
     if intent not in CONTEXT_INTENTS.get(pattern.context_scope, ()):
         raise ValueError(f"{field} is not allowed for this context")
     duplicate = db.scalar(
@@ -73,7 +123,7 @@ def record_user_action(
     observation = db.get(GestureObservation, request.observation_id)
     if observation is None or observation.user_id != request.user_id:
         raise ValueError("Observation not found for this user")
-    if observation.action is not None:
+    if db.scalar(select(Action.id).where(Action.observation_id == observation.id)) is not None:
         raise ValueError("This observation already has a linked action")
     context = db.get(Context, observation.context_id)
     if context is None:
@@ -95,52 +145,26 @@ def record_user_action(
     db.add(action)
     db.flush()
 
-    # Bound the evidence so a long-established habit can still change. Agent
-    # executions are never votes for the mapping that produced them.
-    rows = db.execute(
-        select(Action, GestureObservation)
-        .join(GestureObservation, Action.observation_id == GestureObservation.id)
-        .join(Context, GestureObservation.context_id == Context.id)
-        .where(
-            Action.user_id == request.user_id,
-            Action.executed_by == "USER",
-            Action.executed_at >= now - LEARNING_WINDOW,
-            Action.executed_at <= now,
-            GestureObservation.gesture_key == observation.gesture_key,
-            Context.activity == context.activity,
-        )
-        .order_by(Action.executed_at.desc(), Action.id.desc())
-        .limit(MAX_LEARNING_ACTIONS)
-    ).all()
+    rows = [
+        EvidenceRow(action=row.Action, observation=row.GestureObservation)
+        for row in db.execute(
+            select(Action, GestureObservation)
+            .join(GestureObservation, Action.observation_id == GestureObservation.id)
+            .join(Context, GestureObservation.context_id == Context.id)
+            .where(
+                Action.user_id == request.user_id,
+                Action.executed_by == "USER",
+                Action.executed_at >= now - LEARNING_WINDOW,
+                Action.executed_at <= now,
+                GestureObservation.gesture_key == observation.gesture_key,
+                Context.activity == context.activity,
+            )
+            .order_by(Action.executed_at.desc(), Action.id.desc())
+            .limit(MAX_LEARNING_ACTIONS)
+        ).all()
+    ]
 
-    raw_counts = Counter(row.Action.action_type for row in rows)
-    ranked = _ranked_by_recency(rows, now)
-    winning_intent, winning_score = ranked[0]
-    winning_count = raw_counts[winning_intent]
-    # A near-identical score (within sub-second recency noise) is still a tie;
-    # only a real recency or count gap counts as a unique winner.
-    has_unique_winner = len(ranked) == 1 or not math.isclose(
-        winning_score, ranked[1][1], rel_tol=1e-6, abs_tol=1e-6
-    )
-    winning_rows = [row for row in rows if row.Action.action_type == winning_intent]
-    recency_factor = sum(
-        _recency_weight(row.Action.executed_at, now) for row in winning_rows
-    ) / len(winning_rows)
-    confidence = _confidence(winning_count, len(rows), recency_factor)
-    # Rows are newest first, so Counter's insertion order breaks target ties
-    # using the most recent target rather than an arbitrary database row.
-    winning_target = Counter(row.Action.target for row in winning_rows).most_common(1)[0][0]
-    latest_winner = winning_rows[0].GestureObservation
-    embedding_size = len(latest_winner.gesture_embedding)
-    embeddings = [
-        row.GestureObservation.gesture_embedding
-        for row in winning_rows
-        if len(row.GestureObservation.gesture_embedding) == embedding_size
-    ]
-    winning_embedding = [
-        round(sum(values) / len(embeddings), 6)
-        for values in zip(*embeddings, strict=True)
-    ]
+    evidence = summarize_evidence(rows, now, settings.recency_half_life_days)
 
     last_rejected_at = db.scalar(
         select(func.max(AgentSuggestion.responded_at))
@@ -149,13 +173,13 @@ def record_user_action(
             GesturePattern.user_id == request.user_id,
             GesturePattern.gesture_key == observation.gesture_key,
             GesturePattern.context_scope == context.activity,
-            AgentSuggestion.suggested_intent == winning_intent,
+            AgentSuggestion.suggested_intent == evidence.intent,
             AgentSuggestion.status == "REJECTED",
         )
     )
     fresh_count = sum(
-        last_rejected_at is None or _utc(row.Action.executed_at) > _utc(last_rejected_at)
-        for row in winning_rows
+        last_rejected_at is None or utc(row.action.executed_at) > utc(last_rejected_at)
+        for row in evidence.rows
     )
     rejection_cleared = last_rejected_at is None or fresh_count >= settings.suggestion_threshold
 
@@ -164,7 +188,7 @@ def record_user_action(
             GesturePattern.user_id == request.user_id,
             GesturePattern.gesture_key == observation.gesture_key,
             GesturePattern.context_scope == context.activity,
-            GesturePattern.intent == winning_intent,
+            GesturePattern.intent == evidence.intent,
         )
     )
 
@@ -173,53 +197,58 @@ def record_user_action(
             id=str(uuid4()),
             user_id=request.user_id,
             gesture_key=observation.gesture_key,
-            gesture_embedding=winning_embedding,
-            motion_type=latest_winner.motion_type,
-            direction=latest_winner.direction,
-            intent=winning_intent,
+            gesture_embedding=evidence.embedding,
+            motion_type=evidence.latest_observation.motion_type,
+            direction=evidence.latest_observation.direction,
+            intent=evidence.intent,
             context_scope=context.activity,
-            target=winning_target,
-            confidence=confidence,
-            observation_count=winning_count,
+            target=evidence.target,
+            confidence=evidence.confidence,
+            observation_count=evidence.count,
             auto_execute=False,
             status="CANDIDATE" if rejection_cleared else "REJECTED",
         )
         db.add(pattern)
     else:
-        pattern.gesture_embedding = winning_embedding
-        pattern.target = winning_target
-        pattern.confidence = confidence
-        pattern.observation_count = winning_count
+        pattern.gesture_embedding = evidence.embedding
+        pattern.target = evidence.target
+        pattern.confidence = evidence.confidence
+        pattern.observation_count = evidence.count
         if pattern.status == "REJECTED" and rejection_cleared:
             pattern.status = "CANDIDATE"
 
     db.flush()
 
-    scope_patterns = db.scalars(
-        select(GesturePattern).where(
-            GesturePattern.user_id == request.user_id,
-            GesturePattern.gesture_key == observation.gesture_key,
-            GesturePattern.context_scope == context.activity,
-        )
-    ).all()
+    scope_patterns = list(
+        db.scalars(
+            select(GesturePattern).where(
+                GesturePattern.user_id == request.user_id,
+                GesturePattern.gesture_key == observation.gesture_key,
+                GesturePattern.context_scope == context.activity,
+            )
+        ).all()
+    )
     for item in scope_patterns:
-        if item.status == "ACTIVE" and (not has_unique_winner or item.id != pattern.id):
+        if item.status == "ACTIVE" and (not evidence.has_unique_winner or item.id != pattern.id):
             item.status = "CANDIDATE"
             item.auto_execute = False
 
     eligible = (
-        has_unique_winner
-        and winning_count >= settings.suggestion_threshold
+        evidence.has_unique_winner
+        and evidence.count >= settings.suggestion_threshold
         and rejection_cleared
         and pattern.status != "ACTIVE"
     )
     suggestion: AgentSuggestion | None = None
-    for pending in db.scalars(
-        select(AgentSuggestion).where(
-            AgentSuggestion.gesture_pattern_id.in_([item.id for item in scope_patterns]),
-            AgentSuggestion.status == "PENDING",
+    pending_items = list(
+        db.scalars(
+            select(AgentSuggestion).where(
+                AgentSuggestion.gesture_pattern_id.in_([item.id for item in scope_patterns]),
+                AgentSuggestion.status == "PENDING",
+            )
         )
-    ):
+    )
+    for pending in pending_items:
         if eligible and pending.gesture_pattern_id == pattern.id and suggestion is None:
             suggestion = pending
         else:
@@ -228,24 +257,24 @@ def record_user_action(
     if eligible:
         reason = (
             f"{context.activity} 상황에서 최근 30일 내 최대 20건의 조작 중 "
-            f"유사한 동작 후 '{action_label(winning_intent)}' 행동이 "
-            f"{winning_count}회 관찰되었습니다."
+            f"유사한 동작 후 '{action_label(evidence.intent)}' 행동이 "
+            f"{evidence.count}회 관찰되었습니다."
         )
         if suggestion is None:
             suggestion = AgentSuggestion(
                 id=str(uuid4()),
                 user_id=request.user_id,
                 gesture_pattern_id=pattern.id,
-                suggested_intent=winning_intent,
+                suggested_intent=evidence.intent,
                 reason=reason,
-                confidence=confidence,
+                confidence=evidence.confidence,
                 status="PENDING",
             )
             db.add(suggestion)
         else:
-            suggestion.suggested_intent = winning_intent
+            suggestion.suggested_intent = evidence.intent
             suggestion.reason = reason
-            suggestion.confidence = confidence
+            suggestion.confidence = evidence.confidence
 
     db.commit()
     return action, pattern, suggestion
@@ -282,7 +311,6 @@ def respond_to_suggestion(
         if decision == "MODIFIED":
             suggestion.modified_intent = modified_intent
             pattern.intent = modified_intent
-        # Only one memory per gesture may auto-execute in a given context.
         db.execute(
             update(GesturePattern)
             .where(

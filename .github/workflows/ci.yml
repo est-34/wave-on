@@ -8,22 +8,30 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: backend/pyproject.toml
-      - run: python -m pip install -e "./backend[dev]"
-      - run: python -m pytest backend/tests
+          version: "0.13.14"
+      - run: uv sync --project backend --locked --extra camera
+      - run: uv export --project backend --locked --no-dev --no-emit-project --no-hashes --no-annotate --no-header | diff - requirements.txt
+      - run: uv run --project backend --locked --extra camera python -m pytest backend/tests
       - run: >-
-          python backend/scripts/validate_sqlite.py
+          uv run --project backend --locked --extra camera python backend/scripts/validate_sqlite.py
           --schema backend/sql/schema.sql
           --seed backend/sql/seed.sql
           --queries backend/sql/queries.sql
           --tests backend/sql/tests.sql
           --report /tmp/sqlite-validation.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: mise.toml
+      - run: node --test frontend/tests/*.test.cjs

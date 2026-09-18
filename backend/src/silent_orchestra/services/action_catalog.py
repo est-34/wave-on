@@ -39,3 +39,9 @@ CONTEXT_INTENTS = {
 
 def action_label(intent: str) -> str:
     return ACTION_LABELS.get(intent, intent.replace("_", " ").title())
+
+
+TARGET_WINDOWS = {
+    "powerpoint": ("powerpoint", "keynote", "slides", "impress"),
+    "media_player": ("spotify", "music", "itunes", "vlc"),
+}

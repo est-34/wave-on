@@ -16,8 +16,13 @@ from .context_resolver import resolve_context
 
 
 PRESENTATION_KEYS = {
-    0x27: "NEXT_SLIDE", 0x22: "NEXT_SLIDE", 0x4E: "NEXT_SLIDE", 0x20: "NEXT_SLIDE",
-    0x25: "PREVIOUS_SLIDE", 0x21: "PREVIOUS_SLIDE", 0x50: "PREVIOUS_SLIDE",
+    0x27: "NEXT_SLIDE",
+    0x22: "NEXT_SLIDE",
+    0x4E: "NEXT_SLIDE",
+    0x20: "NEXT_SLIDE",
+    0x25: "PREVIOUS_SLIDE",
+    0x21: "PREVIOUS_SLIDE",
+    0x50: "PREVIOUS_SLIDE",
     0x1B: "END_PRESENTATION",
 }
 MEDIA_KEYS = {0xB0: "NEXT_TRACK", 0xB1: "PREVIOUS_TRACK", 0xB3: "TOGGLE_PLAYBACK"}
@@ -39,9 +44,17 @@ class ControlKeyFilter:
     def __init__(self):
         self._held: set[int] = set()
 
-    def handle(self, vk: int, *, key_down: bool, injected: bool, modifiers: bool,
-               active_app: str | None, observed_at: float,
-               presentation_mode: bool = False) -> ObservedAction | None:
+    def handle(
+        self,
+        vk: int,
+        *,
+        key_down: bool,
+        injected: bool,
+        modifiers: bool,
+        active_app: str | None,
+        observed_at: float,
+        presentation_mode: bool = False,
+    ) -> ObservedAction | None:
         if vk not in CONTROL_KEYS or injected:
             return None
         if not key_down:
@@ -83,16 +96,32 @@ class WindowsHookAdapter:
         from ctypes import wintypes
 
         user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-        callback_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        callback_type = ctypes.WINFUNCTYPE(
+            ctypes.c_ssize_t, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM
+        )
 
         class KeyboardData(ctypes.Structure):
-            _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD),
-                        ("flags", wintypes.DWORD), ("time", wintypes.DWORD),
-                        ("dwExtraInfo", ctypes.c_size_t)]
+            _fields_ = [
+                ("vkCode", wintypes.DWORD),
+                ("scanCode", wintypes.DWORD),
+                ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t),
+            ]
 
-        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, callback_type, wintypes.HINSTANCE, wintypes.DWORD]
+        user32.SetWindowsHookExW.argtypes = [
+            ctypes.c_int,
+            callback_type,
+            wintypes.HINSTANCE,
+            wintypes.DWORD,
+        ]
         user32.SetWindowsHookExW.restype = wintypes.HANDLE
-        user32.CallNextHookEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallNextHookEx.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        ]
         user32.CallNextHookEx.restype = ctypes.c_ssize_t
         user32.UnhookWindowsHookEx.argtypes = [wintypes.HANDLE]
         user32.GetForegroundWindow.restype = wintypes.HWND
@@ -106,13 +135,18 @@ class WindowsHookAdapter:
         def callback(code, message, data_pointer):
             try:
                 if code >= 0 and message in (0x100, 0x101, 0x104, 0x105):
-                    data = ctypes.cast(data_pointer, ctypes.POINTER(KeyboardData)).contents
+                    data = ctypes.cast(
+                        data_pointer, ctypes.POINTER(KeyboardData)
+                    ).contents
                     if data.vkCode in CONTROL_KEYS and not data.flags & 0x12:
                         # Capture app and monotonic time at the event, before the
                         # target app can change focus or finish a slide show.
                         observed_at = time.monotonic()
                         window = user32.GetForegroundWindow()
-                        title, class_name = ctypes.create_unicode_buffer(512), ctypes.create_unicode_buffer(128)
+                        title, class_name = (
+                            ctypes.create_unicode_buffer(512),
+                            ctypes.create_unicode_buffer(128),
+                        )
                         user32.GetWindowTextW(window, title, len(title))
                         user32.GetClassNameW(window, class_name, len(class_name))
                         app = title.value.strip()
@@ -120,11 +154,16 @@ class WindowsHookAdapter:
                         if presentation_mode and "powerpoint" not in app.casefold():
                             app = f"PowerPoint {app}"
                         modifiers = bool(data.flags & 0x20) or any(
-                            user32.GetAsyncKeyState(key) & 0x8000 for key in (0x10, 0x11, 0x12, 0x5B, 0x5C)
+                            user32.GetAsyncKeyState(key) & 0x8000
+                            for key in (0x10, 0x11, 0x12, 0x5B, 0x5C)
                         )
                         action = key_filter.handle(
-                            data.vkCode, key_down=message in (0x100, 0x104), injected=False,
-                            modifiers=modifiers, active_app=app, observed_at=observed_at,
+                            data.vkCode,
+                            key_down=message in (0x100, 0x104),
+                            injected=False,
+                            modifiers=modifiers,
+                            active_app=app,
+                            observed_at=observed_at,
                             presentation_mode=presentation_mode,
                         )
                         if action is not None:
@@ -137,7 +176,9 @@ class WindowsHookAdapter:
         self.thread_id = kernel32.GetCurrentThreadId()
         message = wintypes.MSG()
         user32.PeekMessageW(ctypes.byref(message), None, 0, 0, 0)
-        hook = user32.SetWindowsHookExW(13, callback, kernel32.GetModuleHandleW(None), 0)
+        hook = user32.SetWindowsHookExW(
+            13, callback, kernel32.GetModuleHandleW(None), 0
+        )
         if not hook:
             raise OSError("Could not install Windows application-control observer")
         ready.set()
@@ -184,9 +225,16 @@ class WindowsInputObserver:
     def start(self):
         # The Windows gate only guards the native hook; an injected adapter
         # (tests, or a future platform) brings its own capture mechanism.
-        if isinstance(self.adapter, WindowsHookAdapter) and platform.system() != "Windows":
-            raise OSError("Native input observation requires Windows; use --input-mode labels for simulation")
-        self._thread = threading.Thread(target=self._run, name="application-control-observer", daemon=True)
+        if (
+            isinstance(self.adapter, WindowsHookAdapter)
+            and platform.system() != "Windows"
+        ):
+            raise OSError(
+                "Native input observation requires Windows; use --input-mode labels for simulation"
+            )
+        self._thread = threading.Thread(
+            target=self._run, name="application-control-observer", daemon=True
+        )
         self._thread.start()
         if not self._ready.wait(2):
             self.stop()

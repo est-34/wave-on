@@ -44,7 +44,9 @@ def record_feedback(
     )
     db.add(feedback)
 
-    pattern.confidence = round(min(0.99, max(0.0, pattern.confidence + DELTAS[feedback_type])), 3)
+    pattern.confidence = round(
+        min(0.99, max(0.0, pattern.confidence + DELTAS[feedback_type])), 3
+    )
     if feedback_type == "CORRECT":
         pattern.positive_feedback_count += 1
     elif feedback_type != "ACCIDENTAL_GESTURE":
