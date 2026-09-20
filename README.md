@@ -1,74 +1,72 @@
 # SilentOrchestra 2.0
 
-반복되는 몸짓과 후속 조작을 활동별로 학습하고, 사용자가 승인한 행동 연결을 기억하는 로컬 우선 Spatial AI Agent 데모입니다.
+## 소개
+
+SilentOrchestra는 발표나 음악 감상 중 반복하는 손짓과 행동을 연결합니다. 사용자가 승인한 연결만 실행합니다.
+
+[시작하기](#시작하기) · [사용 방법](#사용-방법) · [테스트](#테스트) · [관련 문서](#관련-문서)
+
+### 핵심 기능
+
+활동별로 행동을 제안하고 실행 결과에 대한 피드백을 다음 제안에 반영합니다.
+
+![SilentOrchestra 2.0 핵심 기능](docs/features/assets/key-features.svg)
+
+### 주요 화면
+
+| 제스처 워크벤치 | 몸짓과 행동 연결 | 활동 맥락 | 학습 제안·승인 | 실행 결과·피드백 | 학습한 기억 |
+| :-: | :-: | :-: | :-: | :-: | :-: |
+| [![제스처 워크벤치](docs/features/assets/screenshots/01_workbench.png)](docs/features/assets/screenshots/01_workbench.png) | [![몸짓과 행동 연결](docs/features/assets/screenshots/02_teaching.png)](docs/features/assets/screenshots/02_teaching.png) | [![활동 맥락](docs/features/assets/screenshots/03_context.png)](docs/features/assets/screenshots/03_context.png) | [![학습 제안·승인](docs/features/assets/screenshots/04_suggestion.png)](docs/features/assets/screenshots/04_suggestion.png) | [![실행 결과·피드백](docs/features/assets/screenshots/05_execution-feedback.png)](docs/features/assets/screenshots/05_execution-feedback.png) | [![학습한 기억](docs/features/assets/screenshots/06_memory-audit.png)](docs/features/assets/screenshots/06_memory-audit.png) |
+| 활동·몸짓 선택 | 의도한 행동 연결 | 활동별 맥락 확인 | 제안 승인·수정·거절 | 실행 결과 보정 | 승인된 연결·신뢰도 확인 |
 
 ## 기술 스택
 
-Python · FastAPI · SQLAlchemy · SQLite · HTML / CSS / JavaScript
+| 영역 | 구성 | 기준 파일 |
+| --- | --- | --- |
+| 백엔드 | Python · FastAPI · SQLAlchemy · SQLite(기본) | [pyproject.toml](backend/pyproject.toml) |
+| 프론트엔드 | HTML · CSS · JavaScript | [frontend](frontend) |
+| 선택 입력·실행 | OpenCV · NumPy · PyAutoGUI | [웹캠](docs/development/setup.md#웹캠) · [OS 실행](docs/development/setup.md#os-실행) |
 
-선택 기능으로 OpenCV 웹캠 입력과 PyAutoGUI OS 제어를 사용합니다. 의존성은 [pyproject.toml](backend/pyproject.toml)에서 관리합니다.
+### 아키텍처
+
+하나의 FastAPI 서버에서 사용자 관리, 행동 학습, 데모를 분리합니다. [설계 문서](docs/architecture/01-architecture.md) · [구조도](docs/architecture/assets/architecture.svg)
 
 ## 시작하기
 
+저장소 루트에서 `mise install`과 `mise run setup`을 순서대로 실행합니다. [작업 목록](mise.toml)은 `mise tasks`로 확인하고 기본 검사는 `mise run check`로 실행합니다.
+
 ### 사전 요구사항
 
-- Python 3.11 이상
-- 웹 브라우저
+Python 3.13.18을 준비합니다. 기본 데모는 웹캠과 OS 제어 권한 없이 실행할 수 있습니다.
 
 ### 설치 및 실행
 
-저장소 루트에서 실행합니다.
+저장소 루트에서 데모 서버를 시작합니다.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ./backend
-python run_demo.py
+mise run dev                 # http://127.0.0.1:8000
 ```
 
-Windows에서는 가상환경 활성화에 `.venv\Scripts\Activate.ps1`을 사용합니다.
-브라우저에서 [로컬 데모](http://127.0.0.1:8000)를 엽니다.
+[작업 화면](http://127.0.0.1:8000)을 엽니다. 기본 모드 `DRY_RUN`에서는 실제 앱을 조작하지 않습니다.
 
 ## 사용 방법
 
-### 데모
+1. `presentation` 또는 `music`을 선택하고 좌우 손짓에 행동을 연결합니다.
+2. 같은 몸짓을 세 번 입력한 뒤 제안을 승인합니다.
+3. 같은 활동에서 다시 몸짓을 입력해 실행 결과를 확인합니다. `open_palm:none`은 승인, `circle:clockwise`는 거절에 사용합니다.
 
-화면의 `Presentation` 맥락과 버튼 입력으로 시작합니다. 웹 UI는 몸짓·맥락·행동을 직접 고르는 라벨 시뮬레이션입니다. 기본 `DRY_RUN` 모드에서는 실제 키 입력 없이 실행 결과를 표시합니다.
-시연 순서와 실패 시 대체 흐름은 [데모 대본](docs/demo-script.md)을 따릅니다.
-
-API를 직접 호출하려면 실행 중인 서버의 [Swagger UI](http://127.0.0.1:8000/docs)를 사용합니다.
-
-### 웹캠 입력
-
-좌우 swipe의 실측 특징을 전송합니다. Windows에서는 활성 앱의 맥락과 실제 후속 키 조작을 관측하고, 다른 플랫폼에서는 명시적 라벨 모드를 사용합니다. 설치·학습 모드·허용 키·한계는 [운영 가이드](docs/operations.md#웹캠-학습과-실제-조작-관측), 현장 확인 상태는 [FR-17 검증 기록](docs/fr-17-validation.md)을 참고합니다.
-
-### 실제 OS 키 입력
-
-실제 앱 제어를 시연할 때는 [운영 가이드](docs/operations.md)의 설치·설정·활성 창 확인 절차를 따릅니다.
+[웹캠 입력](docs/development/setup.md#웹캠) · [OS 실행](docs/development/setup.md#os-실행) · [실제 장비 검증](docs/development/01-verification.md#실제-장비-검증)
 
 ## 테스트
 
-```bash
-python -m pip install -e "./backend[dev]"
-python -m pytest backend/tests -q
-python backend/scripts/validate_sqlite.py --schema backend/sql/schema.sql --seed backend/sql/seed.sql --queries backend/sql/queries.sql --tests backend/sql/tests.sql --report backend/sql/validation-report.json
-```
+`mise run test`는 카메라 의존성을 포함한 백엔드 테스트와 웹·SQLite 검사를 실행합니다. 실물 웹캠은 필요 없습니다.
 
-자동 검증 설정은 [CI 워크플로](.github/workflows/ci.yml), 실행 결과는 [작업 현황](tasks.md#검증-기록)에서 관리합니다.
+[SQLite 검사](docs/development/setup.md#데이터베이스-검사) · [검증 기준](docs/development/01-verification.md)
 
 ## 관련 문서
 
-| 문서 | 내용 |
-| --- | --- |
-| [spec.md](spec.md) | 요구사항·개인정보·승인 및 실행 규칙·완료 기준 |
-| [plan.md](plan.md) | 구현 방향·검증 전략·제약 및 확장 조건 |
-| [tasks.md](tasks.md) | 진행 현황·검증 결과·남은 작업 |
-| [프로젝트 브리프](docs/brief.md) | 배경·대상 사용자·핵심 가치 |
-| [아키텍처](docs/architecture.md) | 처리 흐름·코드 위치 |
-| [데이터 설계](docs/erd.md) | ERD·테이블·SQL 산출물 |
-| [디자인](docs/design.md) | UI·시각 디자인 기준 |
-| [데모 대본](docs/demo-script.md) | 발표 순서·조작·실패 시 대체 흐름 |
-| [운영 가이드](docs/operations.md) | 웹캠 관측·라벨 모드·OS 실행 설정·권한·실패 대응 |
-| [Q&A](docs/qna.md) | 예상 질문과 답변 |
-| [결정 로그](docs/decision-log.md) | 설계 결정과 근거 |
-| [작업 지침](AGENTS.md) | 문서별 역할·변경 원칙 |
+<!-- doc-standard:start — check_docs.py --sync로 동기화한다. 이 구간은 직접 고치지 않는다. -->
+[프로젝트 문서 목차](docs/README.md)에서 설계, 개발과 검증, 기능, API, 설계 결정, 운영 자료를 찾을 수 있다.
+<!-- doc-standard:end -->
+
+[작업 지침](AGENTS.md) · [환경 설정](docs/development/setup.md) · [API 계약](docs/api/README.md) · [남은 작업](docs/architecture/01-architecture.md#남은-작업과-리스크)

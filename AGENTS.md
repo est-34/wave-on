@@ -1,11 +1,34 @@
-# AGENTS — SilentOrchestra 2.0
+# SilentOrchestra 2.0 작업 지침
 
-작업 전 [spec.md](spec.md) → [plan.md](plan.md) → [tasks.md](tasks.md)를 읽는다.
+## 프로젝트 범위
 
-- `spec.md` 규범: 범위·요구사항. 충돌 시 우선한다.
-- `plan.md` 방법: 구현 방향·검증 전략. 구조 결정은 여기를 따른다.
-- `tasks.md` 상태: 진행 중·할 일·완료. 작업 시작·완료 시 갱신한다.
+사용자의 몸짓과 행동을 연결하는 로컬 서비스다. `backend/`는 학습과 실행을, `frontend/`는 승인과 피드백 화면을 담당한다.
 
-문서와 어긋나는 변경은 코드보다 문서를 먼저 고친다.
+## 작업별 참고 문서
 
-README는 소개·기술 스택·시작하기·사용 방법·테스트·관련 문서 순서의 입구로 유지한다. 문서 전용 저장소는 시작하기·관련 문서·관련 저장소만 둔다. 상세 요구사항·설계·상태·배포 절차는 담당 문서에만 쓰고 README에서는 링크한다. 공통 설정·절차는 한 곳에서 관리하며, 이동한 항목의 참조 링크도 함께 고친다.
+<!-- doc-standard:start — check_docs.py --sync로 동기화한다. 이 구간은 직접 고치지 않는다. -->
+작업 전 [요구사항](docs/features/01-requirements.md)과 [기술 구조](docs/architecture/01-architecture.md)를 순서대로 읽는다. 두 문서가 충돌하면 요구사항을 우선한다.
+
+[문서 목차](docs/README.md)에서 작업에 필요한 자료를 찾고, 문서를 수정할 때는 [작성·관리 기준](docs/development/documentation.md)을 따른다.
+<!-- doc-standard:end -->
+
+화면·접근성·자산은 [디자인 기준](docs/features/02-design.md), 관찰 데이터는 [API 계약](docs/api/README.md), 카메라와 OS 연결은 [장비 설정](docs/development/setup.md)을 확인한다.
+
+## 변경 규칙
+
+- 동작을 바꿀 때는 관련 명세를 먼저 갱신하고 테스트를 함께 수정한다.
+- 사용자가 승인한 연결만 실행한다. 카메라 원본 프레임을 전송하거나 저장하지 않는다.
+
+## 실행과 검증
+
+루트에서 `mise tasks`로 [작업 목록](mise.toml)을 확인하고 `mise run check`로 기본 검사를 실행한다.
+
+[시작하기](README.md#시작하기)와 [테스트](README.md#테스트)를 기준으로 변경 범위에 맞게 검증한다.
+
+루트에서 `mise run test:backend`와 `mise run test:web` 중 변경한 영역의 검사를 실행한다.
+
+문서 변경 후 루트에서 `mise run docs`로 링크·제목·등록 여부를 확인한다.
+
+## 완료 기준
+
+시뮬레이션과 [실제 장비 검증](docs/development/01-verification.md#실제-장비-검증)을 구분한다. 실행한 검사와 결과, 확인하지 못한 항목을 보고한다.

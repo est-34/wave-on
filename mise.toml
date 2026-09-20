@@ -1,0 +1,42 @@
+[tools]
+node = "24.24.0"
+ruff = "0.17"
+ty = "1.4"
+uv = "0.13.14"
+
+[tasks.setup]
+run = "uv sync --locked --project backend"
+
+[tasks.dev]
+run = "uv run --locked --project backend python run_demo.py"
+
+[tasks.lint]
+dir = "backend"
+run = "uv run --locked ruff check src scripts tests"
+
+[tasks.test]
+run = [{ task = "test:backend" }, { task = "test:web" }, { task = "test:sql" }]
+
+[tasks."test:backend"]
+run = "uv run --locked --project backend --extra camera python -m pytest backend/tests"
+
+[tasks."test:sql"]
+run = "report=$(mktemp) && trap 'rm -f \"$report\"' EXIT && uv run --locked --project backend --extra camera python backend/scripts/validate_sqlite.py --schema backend/sql/schema.sql --seed backend/sql/seed.sql --queries backend/sql/queries.sql --tests backend/sql/tests.sql --report \"$report\""
+
+[tasks."test:web"]
+run = "node --test frontend/tests/*.test.cjs"
+
+[tasks.docs]
+description = "문서 구조와 링크 검사"
+run = "uv run --isolated python .github/scripts/check_docs.py"
+
+[tasks.check]
+description = "기본 검사"
+run = [{ task = "check:requirements" }, { task = "test" }, { task = "docs" }]
+
+[tasks."check:requirements"]
+run = "uv export --project backend --locked --no-dev --no-emit-project --no-hashes --no-annotate --no-header | diff - requirements.txt"
+
+[tasks."export:requirements"]
+description = "Vercel용 의존성 목록 갱신"
+run = "uv export --project backend --locked --no-dev --no-emit-project --no-hashes --no-annotate --no-header --output-file requirements.txt"
