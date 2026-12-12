@@ -1,6 +1,6 @@
 # 요구사항 — SilentOrchestra 2.0
 
-[README](../../README.md) · [기술 구조](../03-tech/01-architecture.md) · [REST API](../03-tech/api.md) · [테스트 명세](../04-test/01-verification.md)
+[README](../../README.md) · [기술 구조](../architecture/01-architecture.md) · [테스트 명세](../development/01-verification.md)
 
 ## 개요
 
@@ -43,14 +43,14 @@
 ### 데모·UI (FR-15, 16)
 
 - D-1~3: `/demo/reset`은 데모 모드에서만(비데모 403) `demo-user`의 7개 종속 테이블(Context·Observation·Action·Pattern·Suggestion·Execution·Feedback)을 단일 트랜잭션으로 삭제하고 건수를 반환(타 사용자 보존, 실패 시 롤백).
-- U-1~4: 카메라는 사용자 시작·중지/종료 시 해제. UI([디자인 기준](../02-uxui/01-design.md))는 불투명 밝은 표면에서 학습 기억·confidence·실패 사유와 포커스·오류·선택 상태를 구분.
+- U-1~4: 카메라는 사용자 시작·중지/종료 시 해제. UI([디자인 기준](02-design.md))는 불투명 밝은 표면에서 학습 기억·confidence·실패 사유와 포커스·오류·선택 상태를 구분.
 - U-5~6: 플로팅 필 메뉴로 작업·맥락·기억 단일 페이지를 전환(상태 유지, 직접 링크·히스토리 지원). 작업 화면은 활동 선택 → 몸짓 → 행동 연결 → 반복 → 제안 승인 순으로 진행하며 학습/확인 몸짓 구분, 요청 중 입력 잠금, 시뮬레이션 안내·닫기 수단을 제공.
 - U-7~8: 모바일(320px·가로 화면 포함) 본문 14px+, 보조 12px+, select 16px+ 유지. 현재 단계 카드만 노출하고 카메라는 접힌 보조 입력으로 제공하며, 빈 맥락·기억에는 학습 링크를, 제안 응답 후에는 다음 행동을 안내.
 
 ## 완료 기준
 
-수용 기준이며 검증 완료를 뜻하지 않는다([검증 범위](../04-test/01-verification.md#검증-전략) · [실행 명령](../../README.md#테스트)).
+수용 기준이며 검증 완료를 뜻하지 않는다([검증 범위](../development/01-verification.md#검증-전략) · [실행 명령](../../README.md#테스트)).
 
 - 개인정보·승인 전 실행 금지·활성 창 차단·맥락 분기·초기화·재학습 계약 및 백엔드·프런트·SQL 검증 통과
 
-[분류 기준](../../README.md#문서-분류-기준) · [기술 명세](../03-tech/README.md) · [테스트 명세](../04-test/01-verification.md)
+[분류 기준](../README.md) · [기술 구조](../architecture/01-architecture.md) · [테스트 명세](../development/01-verification.md)

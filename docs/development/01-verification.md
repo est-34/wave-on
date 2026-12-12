@@ -1,6 +1,6 @@
 # 테스트 명세 — SilentOrchestra 2.0
 
-[요구사항](../01-func/01-requirements.md) · [기술 구조](../03-tech/01-architecture.md) · [실행 명령](../../README.md#테스트)
+[요구사항](../features/01-requirements.md) · [기술 구조](../architecture/01-architecture.md) · [실행 명령](../../README.md#테스트)
 
 ## 검증 전략
 
@@ -33,4 +33,4 @@ CI는 백엔드·SQL·프론트엔드 자동 테스트를 실행하며([README �
 
 ## API 계약 검증
 
-API 변경 시 [REST API 명세](../03-tech/api.md)의 정상·거부·오류·상태/헤더를 검사하고 OpenAPI·라우터·DTO를 대조한다.
+API 변경 시 [REST API 계약](../api/README.md)의 정상·거부·오류·상태/헤더를 검사하고 OpenAPI·라우터·DTO를 대조한다.

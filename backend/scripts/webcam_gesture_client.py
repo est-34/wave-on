@@ -353,7 +353,7 @@ def main() -> int:
         import cv2
         import numpy as np
     except ImportError:
-        print('Camera dependencies missing. Install: python -m pip install -e "./backend[camera]"', file=sys.stderr)
+        print('Camera dependencies missing. Install: uv sync --project backend --locked --extra camera', file=sys.stderr)
         return 1
 
     request_activity = None if args.activity == "auto" else args.activity

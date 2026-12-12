@@ -1,10 +1,10 @@
 # 디자인 기준 — SilentOrchestra 2.0
 
-[문서 안내](../../README.md#관련-문서) · [요구사항](../01-func/01-requirements.md) · [기술 구조](../03-tech/01-architecture.md)
+[문서 안내](../../README.md#관련-문서) · [요구사항](01-requirements.md) · [기술 구조](../architecture/01-architecture.md)
 
 ## 시각 자산
 
-- [architecture.svg](../assets/architecture.svg)(1568×452)와 [key-features.svg](../assets/key-features.svg)는 3열 흰색 카드에 강조색 `#526FA8`, 배경 `#EEF2F8`을 사용한다.
+- [architecture.svg](../architecture/assets/architecture.svg)(1568×452)와 [key-features.svg](assets/key-features.svg)는 3열 흰색 카드에 강조색 `#526FA8`, 배경 `#EEF2F8`을 사용한다.
 
 ## UI 규칙
 
@@ -27,7 +27,7 @@
 
 ## 검증
 
-[테스트 명세](../04-test/01-verification.md#화면-검증)에서 관리한다.
+[테스트 명세](../development/01-verification.md#화면-검증)에서 관리한다.
 
 ## 단계별 노출과 복귀
 
